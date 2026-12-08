@@ -2691,22 +2691,65 @@ packages:
         || { echo "ERROR: golang-1.25-go did not install" >&2; exit 1; }
       "${GO_BIN}" version
 
+      install -d /build/podman/bin
       PATH=/usr/lib/go-1.25/bin:"${PATH}" go build \
         -C /build/podman \
         -mod=vendor \
         -tags "seccomp exclude_graphdriver_btrfs" \
         -trimpath \
         -ldflags "-s -w" \
-        -o /tmp/podman-bin \
+        -o /build/podman/bin/podman \
         ./cmd/podman \
         || { echo "ERROR: podman build failed" >&2; exit 1; }
 
+      # Quadlet is the systemd generator that turns .container/.volume/.pod
+      # units into services; systemd only runs it through the
+      # podman-{system,user}-generator symlinks, so a package built from
+      # ./cmd/podman alone never generates a unit. Build and install it with
+      # the upstream Makefile: PREFIX=/usr is the Debian layout, and
+      # install.bin owns the destination paths (LIBEXECPODMAN,
+      # SYSTEMDGENERATORSDIR, USERSYSTEMDGENERATORSDIR), so they are never
+      # copied here by hand.
+      PATH=/usr/lib/go-1.25/bin:"${PATH}" \
+        make -C /build/podman PREFIX=/usr GO="${GO_BIN}" \
+        quadlet rootlessport \
+        || { echo "ERROR: quadlet/rootlessport build failed" >&2; exit 1; }
+
       cp -r "${SAVE_PWD}"/workflows/bootc-debs-builder/preinstall/output/podman \
         /output/podman
-      install -Dm755 /tmp/podman-bin /output/podman/usr/bin/podman
+      PATH=/usr/lib/go-1.25/bin:"${PATH}" \
+        make -C /build/podman PREFIX=/usr DESTDIR=/output/podman install.bin \
+        || { echo "ERROR: upstream install.bin failed" >&2; exit 1; }
+
+      # Prove what the guest needs, with the destinations read back FROM the
+      # Makefile: the quadlet binary, both generator links, and a generator
+      # that runs. A missing piece fails the build, not the guest at boot.
+      cat > /tmp/quadlet-paths.mk <<'MK'
+      include Makefile
+      print-quadlet-paths: ; @printf "%s\n" "$(LIBEXECPODMAN)" "$(SYSTEMDGENERATORSDIR)" "$(USERSYSTEMDGENERATORSDIR)"
+      MK
+      mapfile -t _qpaths < <(
+        PATH=/usr/lib/go-1.25/bin:"${PATH}" \
+          make -s -C /build/podman -f /tmp/quadlet-paths.mk PREFIX=/usr \
+          print-quadlet-paths
+      )
+      test "${#_qpaths[@]}" -eq 3 \
+        || { echo "ERROR: cannot read the quadlet paths" >&2; exit 1; }
+      _quadlet="/output/podman${_qpaths[0]}/quadlet"
+      _sysgen="/output/podman${_qpaths[1]}/podman-system-generator"
+      _usergen="/output/podman${_qpaths[2]}/podman-user-generator"
+      test -x "${_quadlet}" \
+        || { echo "ERROR: quadlet binary missing: ${_quadlet}" >&2; exit 1; }
+      for _gen in "${_sysgen}" "${_usergen}"; do
+        test -L "${_gen}" && test -x "${_gen}" \
+          || { echo "ERROR: quadlet generator missing: ${_gen}" >&2; exit 1; }
+      done
+      "${_sysgen}" -version >/dev/null 2>&1 \
+        || { echo "ERROR: system generator does not run" >&2; exit 1; }
+
       install -Dm644 /build/podman/LICENSE \
         /output/podman/usr/share/doc/podman/copyright
-      rm -rf /build/podman /tmp/podman-bin
+      rm -rf /build/podman /tmp/quadlet-paths.mk
 
       # Functional check: the binary runs and reports the tag version.
       test -x /output/podman/usr/bin/podman \

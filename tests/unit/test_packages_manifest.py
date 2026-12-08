@@ -670,6 +670,45 @@ def test_podman_is_built_with_seccomp() -> None:
     assert 'libseccomp2' in control
 
 
+def test_podman_ships_quadlet_and_systemd_generators() -> None:
+    """The podman deb carries quadlet and both generator links.
+
+    compose2bootc guests write ``.container`` files; systemd only turns them
+    into services through the quadlet generator, which it finds under the
+    ``podman-{system,user}-generator`` names.  A build that compiles only
+    ``./cmd/podman`` ships neither the binary nor the links, so no unit is ever
+    generated.  The upstream Makefile owns the layout: the build uses its
+    ``quadlet``/``rootlessport`` targets and its ``install.bin`` recipe with
+    ``PREFIX=/usr``, never a hand-copied path.
+    """
+    build = _podman_build()
+    assert 'make -C /build/podman PREFIX=/usr' in build
+    assert 'quadlet rootlessport' in build
+    assert 'DESTDIR=/output/podman install.bin' in build
+
+
+def test_podman_quadlet_install_is_proved_from_makefile_paths() -> None:
+    """The build derives and checks the quadlet destinations from the Makefile.
+
+    Hard-coding ``/usr/libexec/podman`` in the build would drift from the
+    upstream install.  The destinations are read back from the Makefile
+    (``LIBEXECPODMAN``, ``SYSTEMDGENERATORSDIR``, ``USERSYSTEMDGENERATORSDIR``),
+    and the build fails when the binary, a generator link or a runnable
+    generator is missing.
+    """
+    build = _podman_build()
+    for variable in (
+        '$(LIBEXECPODMAN)',
+        '$(SYSTEMDGENERATORSDIR)',
+        '$(USERSYSTEMDGENERATORSDIR)',
+    ):
+        assert variable in build
+    assert 'test "${#_qpaths[@]}" -eq 3' in build
+    assert 'test -x "${_quadlet}"' in build
+    assert 'test -L "${_gen}"' in build
+    assert '"${_sysgen}" -version' in build
+
+
 def test_bootupd_depends_on_efibootmgr() -> None:
     """Bootupd execs ``efibootmgr``; the deb must pull it on every arch.
 
