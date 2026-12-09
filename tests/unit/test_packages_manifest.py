@@ -709,6 +709,25 @@ def test_podman_quadlet_install_is_proved_from_makefile_paths() -> None:
     assert '"${_sysgen}" -version' in build
 
 
+def test_podman_ships_api_socket_units() -> None:
+    """The podman deb carries podman.socket and podman.service.
+
+    compose2bootc enables ``podman.socket`` in every stack image that mounts a
+    docker.sock; without the unit the image build fails.  The units come from
+    the upstream ``install.systemd`` target and the build fails when one of the
+    four (system and user) is missing.
+    """
+    build = _podman_build()
+    assert 'BUILDTAGS=systemd install.systemd' in build
+    for unit in (
+        '/output/podman/usr/lib/systemd/system/podman.socket',
+        '/output/podman/usr/lib/systemd/system/podman.service',
+        '/output/podman/usr/lib/systemd/user/podman.socket',
+        '/output/podman/usr/lib/systemd/user/podman.service',
+    ):
+        assert unit in build
+
+
 def test_bootupd_depends_on_efibootmgr() -> None:
     """Bootupd execs ``efibootmgr``; the deb must pull it on every arch.
 

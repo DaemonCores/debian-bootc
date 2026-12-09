@@ -2721,6 +2721,23 @@ packages:
         make -C /build/podman PREFIX=/usr DESTDIR=/output/podman install.bin \
         || { echo "ERROR: upstream install.bin failed" >&2; exit 1; }
 
+      # The API socket and service units (podman.socket, podman.service,
+      # system and user): compose2bootc enables podman.socket for stacks that
+      # mount a docker.sock, so the image build fails without them. The
+      # upstream target installs nothing unless BUILDTAGS contains systemd
+      # (a Makefile condition only: it does not change any binary built above).
+      PATH=/usr/lib/go-1.25/bin:"${PATH}" \
+        make -C /build/podman PREFIX=/usr DESTDIR=/output/podman \
+        BUILDTAGS=systemd install.systemd \
+        || { echo "ERROR: upstream install.systemd failed" >&2; exit 1; }
+      for _unit in /output/podman/usr/lib/systemd/system/podman.socket \
+                   /output/podman/usr/lib/systemd/system/podman.service \
+                   /output/podman/usr/lib/systemd/user/podman.socket \
+                   /output/podman/usr/lib/systemd/user/podman.service; do
+        test -f "${_unit}" \
+          || { echo "ERROR: systemd unit missing: ${_unit}" >&2; exit 1; }
+      done
+
       # Prove what the guest needs, with the destinations read back FROM the
       # Makefile: the quadlet binary, both generator links, and a generator
       # that runs. A missing piece fails the build, not the guest at boot.
