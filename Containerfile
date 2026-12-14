@@ -168,8 +168,8 @@ RUN apt update \
 # The scripts shared by the images ship in src/basepostinstall.
 COPY ./src/debianpostinstall /
 COPY ./src/basepostinstall /
-RUN /usr/libexec/debian-bootc/ostree-layout \
-    && rm -f /etc/ssh/ssh_host_*
+RUN /usr/libexec/debian-bootc/ostree-layout && rm -f /etc/ssh/ssh_host_* \
+    && systemctl enable networkd-resolvconf.service networkd-resolvconf.path
 
 #####################################################################################
 # GPU stack — every open vendor stack, both usages

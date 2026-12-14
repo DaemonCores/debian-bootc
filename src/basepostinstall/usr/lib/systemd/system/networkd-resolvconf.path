@@ -1,0 +1,8 @@
+[Unit]
+Description=Watch the DNS servers learned by systemd-networkd
+
+[Path]
+PathChanged=/run/systemd/netif/state
+
+[Install]
+WantedBy=paths.target

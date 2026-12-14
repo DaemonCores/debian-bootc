@@ -40,9 +40,8 @@ fi
 # If dracut fails, set -euo pipefail aborts the entire build, preventing a
 # partially-broken image from being produced. This is NOT a bug - it is the
 # correct failure mode for atomic images.
-# /boot is a fixed literal (never a variable), so this cannot expand to /*.
-# shellcheck disable=SC2115
-rm -rf /boot/*
+# find also removes hidden entries, which a /boot/* glob would leave behind.
+find /boot -mindepth 1 -delete
 dracut --kver "${KVER}" --force "/usr/lib/modules/${KVER}/initramfs.img"
 
 # Drop leftovers of removed kernels: a /usr/lib/modules/<kver>/ without a module

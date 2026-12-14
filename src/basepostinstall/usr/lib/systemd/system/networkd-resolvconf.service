@@ -1,0 +1,10 @@
+[Unit]
+Description=Give the DNS servers of systemd-networkd to openresolv
+After=systemd-networkd.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/debian-bootc/networkd-resolvconf
+
+[Install]
+WantedBy=multi-user.target

@@ -14,6 +14,7 @@ audit=security,audit; e2e=e2e.
 Usage: tk gate [--only <job|category>[,..]] [--staged] [--list]
 Exit: 0 all stages green (or nothing to judge), 1 a stage failed or a tool is missing.
 """
+import hashlib
 import json
 import os
 import re
@@ -126,13 +127,26 @@ def unjudged(files, langs):
     return sorted(seen - have)
 
 
+def shares_system_packages(top):
+    """.tk/gate.json {"system_site_packages": true}: the gate venv sees the project interpreter's packages."""
+    try:
+        with open(os.path.join(top, ".tk", "gate.json"), encoding="utf-8") as f:
+            return json.load(f).get("system_site_packages") is True
+    except FileNotFoundError:
+        return False
+
+
 def tool_venv(top):
     """The environment holding the python gate tools: the project's own venv when it has one, else a
     per-user cache venv outside every git tree (PEP 668 forbids installing into the system python)."""
+    cache = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
+    if shares_system_packages(top):
+        code, common = sh(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], top)
+        repo_id = os.path.realpath(common.strip() if code == 0 else top)  # worktrees share one venv
+        return os.path.join(cache, "tk", "gate-venv-" + hashlib.sha1(repo_id.encode()).hexdigest()[:12])
     for d in ("venv", ".venv"):
         if os.access(os.path.join(top, d, "bin", "python"), os.X_OK):
             return os.path.join(top, d)
-    cache = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
     return os.path.join(cache, "tk", "gate-venv")
 
 
@@ -219,7 +233,8 @@ def python_stages(top, files, only_files):
         if "pydoclint" in cfg:
             s.append(Stage("docs", "python", [venv_bin(top, "pydoclint") or "pydoclint", "."], "pydoclint"))
         s.append(Stage("security", "python", [venv_bin(top, "bandit") or "bandit", "-q", "-r", ".",
-                                              "--severity-level", "medium", "-x", "./venv,./.venv,./tests,./node_modules,./" + VENDOR_DIR], "bandit"))
+                                              "--severity-level", "medium",
+                                              "-x", "./venv,./.venv,./tests,./node_modules,./.claude,./" + VENDOR_DIR], "bandit"))
         pt = venv_bin(top, "pytest") or "pytest"
         s.append(Stage("tests", "python", [pt, "-q", "--cov", "--cov-branch", "--cov-fail-under=100"], "pytest"))
         # audit the project's declared dependencies, never the tool environment the gate runs in
@@ -633,21 +648,22 @@ INSTALL = {
 
 def install_commands(top, langs, files):
     """(language, argv) of every command provisioning the toolchain the gate stages will call."""
-    cmds = [(l, c) for l in langs for c in INSTALL.get(l, [])]
+    cmds = [(l, c, "") for l in langs for c in INSTALL.get(l, [])]
     if "node" in langs:
         run_, tool = node_runner(files)
         frozen = {"bun": ["bun", "install", "--frozen-lockfile"], "pnpm": ["pnpm", "install", "--frozen-lockfile"],
                   "yarn": ["yarn", "install", "--frozen-lockfile"]}.get(tool, ["npm", "ci"])
-        cmds.append(("node", frozen))
+        # npm and friends install next to package.json, which is not always the repository root.
+        cmds.append(("node", frozen, scripts_of(top, files)[1]))
     if "python" in langs:
         cfg = text(top, "pyproject.toml") + text(top, "setup.cfg")
         extra = [tool for mark, tool in (("[tool.yapf", "yapf"), ("pydoclint", "pydoclint")) if mark in cfg]
         extra += [t for t in [configured_types(top)] if t and t != "mypy"]
         if extra:
-            cmds.append(("python", ["{py}", "-m", "pip", "install", "--quiet"] + extra))
+            cmds.append(("python", ["{py}", "-m", "pip", "install", "--quiet"] + extra, ""))
         for req in ("requirements.txt", "requirements-dev.txt"):
             if req in files:
-                cmds.append(("python", ["{py}", "-m", "pip", "install", "--quiet", "-r", req]))
+                cmds.append(("python", ["{py}", "-m", "pip", "install", "--quiet", "-r", req], ""))
     return cmds
 
 
@@ -655,17 +671,23 @@ def install(top, langs, files):
     """Provision the toolchain of the detected languages (CI runners start empty)."""
     cmds = install_commands(top, langs, files)
     bad = 0
+    shared = shares_system_packages(top)
     venv = tool_venv(top)
     py = os.path.join(venv, "bin", "python")
-    if any("{py}" in a for _, c in cmds for a in c) and not os.access(py, os.X_OK):
-        code, out = sh([sys.executable, "-m", "venv", venv], top)
+    if any("{py}" in a for _, c, _ in cmds for a in c) and not os.access(py, os.X_OK):
+        make = ([shutil.which("python3") or sys.executable, "-m", "venv", "--system-site-packages"] if shared
+                else [sys.executable, "-m", "venv"])
+        code, out = sh(make + [venv], top)
         print("gate: install/venv    %s %s" % ("ok" if code == 0 else "FAIL", venv))
         if code != 0:
             print("\n".join(out.splitlines()[-TAIL:]))
             return 1
-    for lang, c in cmds:
+    for lang, c, cwd in cmds:
+        if shared and "pytest-cov" in c:
+            # a tool already seen in the system packages would get no entry point here and miss its plugins
+            c = c[:c.index("install") + 1] + ["--ignore-installed", "mypy", "yapf"] + c[c.index("install") + 1:]
         c = [py if a == "{py}" else a for a in c]
-        code, out = sh(c, top)
+        code, out = sh(c, os.path.join(top, cwd) if cwd else top)
         print("gate: install/%-7s %s" % (lang, "ok" if code == 0 else "FAIL"))
         if code != 0:
             bad += 1

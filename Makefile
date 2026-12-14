@@ -43,7 +43,7 @@ POSTINST_SRCS := \
 	workflows/bootc-debs-builder/preinstall/output/ostree/DEBIAN/postinst \
 	workflows/bootc-debs-builder/preinstall/output/bootupd/DEBIAN/postinst \
 	src/basepostinstall/usr/libexec/debian-bootc/ostree-layout \
-	src/basepostinstall/usr/libexec/debian-bootc/install-signature-policy \
+	src/basepostinstall/usr/libexec/debian-bootc/install-signature-policy src/basepostinstall/usr/libexec/debian-bootc/networkd-resolvconf \
 	src/basepostinstall/usr/bin/autoupdate \
 	workflows/bootc-debs-builder/preinstall/output/grub-efi-amd64-signed/DEBIAN/postinst \
 	workflows/bootc-debs-builder/preinstall/output/grub-efi-arm64-signed/DEBIAN/postinst

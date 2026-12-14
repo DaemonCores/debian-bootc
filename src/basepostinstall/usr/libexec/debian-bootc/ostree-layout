@@ -15,7 +15,7 @@ mkdir -p /var/home \
   /sysroot/ostree
 
 # Locales generated at build time move to /var; a missing directory is fine.
-cp -r /usr/lib/locale/* /var/usr/lib/locale/ || true
+cp -R /usr/lib/locale/* /var/usr/lib/locale/ || true
 
 # Removing /home, /root, /mnt, /srv and /opt is the point: they become symlinks.
 # shellcheck disable=SC2114
