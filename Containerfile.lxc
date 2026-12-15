@@ -1,0 +1,73 @@
+#####################################################################################
+# LXC guest image, built on Containerfile.base (Debian trixie, not pinned for auto
+# security update, with the SSL prerequisites and the trusted bootc APT repository).
+#
+# A container guest never boots a kernel of its own: the host provides the kernel,
+# the firmware and the GPU drivers. This image therefore carries none of what the
+# standard image adds on top of the shared base for a MACHINE (kernel, firmware,
+# microcode, GRUB/bootupd, GPU user-space, wireless). Stacks deployed in LXC guests
+# (pvect-ostree) start FROM this image.
+# The CI discovers it like every Containerfile* at the repo root (tag: lxc) and
+# builds it on the cached layers of the base. It cannot boot (no kernel), so its
+# tag is in the boot-test skip list of the CI, and bootc container lint is not
+# applicable to it.
+#####################################################################################
+ARG BASE_IMAGE=localhost/debian-bootc-base:latest
+FROM ${BASE_IMAGE}
+# The shell is inherited from the base; repeated so the linter and the reader see it.
+SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
+
+LABEL org.opencontainers.image.title="Debian Trixie bootc for LXC"
+LABEL org.opencontainers.image.description="Debian 13 Trixie userspace image for LXC guests: no kernel, firmware, bootloader or GPU stack."
+
+# -----------------------------------------------------------------------------
+# Phase 3: the package set of a container guest, kernel and hardware excluded
+# -----------------------------------------------------------------------------
+# Recommends are NOT installed (--no-install-recommends), as in the standard image.
+# Installed after the purge, so a package the purge pulled out as a dependency
+# (iproute2) comes back. What stays: the login and administration basics (sudo, adduser, locales, less,
+# nano, iproute2, curl, openssh-server, dbus). Left out on purpose, because the
+# host owns it: firmware and microcode, GRUB/bootupd/U-Boot, wireless, console
+# fonts and keymap data, manuals, the ifupdown2 and dhcp client stack (the guest
+# network is systemd-networkd) and the GPU user-space.
+# The shared base carries the bootc install socle (bootc alone is ~450 MB of the
+# base, with the dracut/lvm2/xfsprogs stack it pulls in): a container guest is
+# never installed nor booted from this image, so that socle is purged first and
+# the autoremove takes its dependencies with it. podman, skopeo, ostree and the
+# systemd/PAM stack stay: the stacks run their containers inside the guest.
+# The apt lists are wiped after every dpkg run (the 99-apt-clean policy of the
+# preinstall dir), so the install layer refreshes them itself.
+RUN apt-get purge -y bootc parted fdisk dosfstools cryptsetup systemd-cryptsetup kpartx mdadm \
+    && apt-get autoremove -y --purge
+
+RUN apt update \
+    && apt install -y --no-install-recommends \
+        adduser \
+        sudo \
+        locales \
+        less \
+        nano \
+        iproute2 \
+        curl \
+        dbus \
+        openssh-server
+
+# -----------------------------------------------------------------------------
+# Phase 4: ostree filesystem migration
+# -----------------------------------------------------------------------------
+# Same layout as the standard image: /home, /root, /mnt, /srv, /opt are symlinks
+# into /var, so the read-only /usr tree can be swapped atomically while mutable
+# state persists in /var. The scripts shared by the images ship in src/basepostinstall.
+COPY ./src/debianpostinstall /
+COPY ./src/basepostinstall /
+RUN /usr/libexec/debian-bootc/ostree-layout \
+    && rm -f /etc/ssh/ssh_host_*
+
+# A container guest has no runtime healthcheck either.
+HEALTHCHECK NONE
+
+# Version stamp, after every content layer so stamping never invalidates the cache.
+ARG IMAGE_VERSION=unversioned
+ARG IMAGE_CREATED=2026-10-30T00:00:00Z
+LABEL org.opencontainers.image.version="${IMAGE_VERSION}"
+LABEL org.opencontainers.image.created="${IMAGE_CREATED}"
